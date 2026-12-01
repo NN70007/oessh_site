@@ -116,6 +116,22 @@ r = srv.post(Object.assign({}, base2, { action: 'mail.envoyer', ids: [pk.KLEIN.i
 const mk = srv.gmails.find(x => x.to === 'jacques.klein@pt.lu'), mw = srv.gmails.find(x => x.to === 'leon.weber@cathol.lu');
 ok(r.ok && mk.body.indexOf('Je vous prie d’agréer, Excellence') > -1 && mw.body.indexOf('Monsieur l’Abbé, l’expression de mes sentiments respectueux') > -1 && mk.replyTo === 'jb@niedercorn.com', 'chaque destinataire reçoit sa formule de politesse');
 
+console.log('Personne hors liste');
+srv.gmails.length = 0;
+const ext = { id: 'xtest01ab', appel: 'Madame,', prenom: 'Anne', nom: 'MARTIN', email: 'Anne.Martin@Exemple.lu' };
+const baseHL = { token: tJB, casquette: 'secretaire', objet: 'Hors liste', corps: '{appel}\n\nUn mot.\n\n{politesse}' };
+r = srv.post(Object.assign({}, baseHL, { action: 'mail.envoyer', ids: [ext.id], externes: [ext] }));
+const mx = srv.gmails.find(x => x.to === 'anne.martin@exemple.lu');
+ok(r.ok && r.envoyes === 1 && mx && mx.body.startsWith('Madame,') && mx.body.indexOf('Je vous prie d’agréer, Madame') > -1, 'personne hors liste : courriel à son adresse, avec la formule choisie (sans essai, seule)');
+ok(!srv.post(Object.assign({}, baseHL, { action: 'mail.envoyer', ids: [ext.id], externes: [Object.assign({}, ext, { email: 'pas-une-adresse' })] })).ok, 'hors liste : adresse invalide refusée');
+ok(!srv.post(Object.assign({}, baseHL, { action: 'mail.envoyer', ids: [ext.id], externes: [Object.assign({}, ext, { appel: 'Yo,' })] })).ok, 'hors liste : formule d’appel hors charte refusée');
+ok(srv.post(Object.assign({}, baseHL, { action: 'mail.envoyer', ids: [ext.id, pk.KLEIN.id], externes: [ext] })).code === 'essai', 'hors liste + membre : essai exigé comme d’habitude');
+r = srv.post(Object.assign({}, baseHL, { action: 'mail.essai', apercu: ext.id, externes: [ext] }));
+ok(r.ok && srv.gmails.pop().body.startsWith('Madame,'), 'essai montré avec la formule de la personne hors liste');
+srv.gmails.length = 0;
+r = srv.post(Object.assign({}, baseHL, { action: 'mail.envoyer', ids: [ext.id, pk.KLEIN.id], externes: [ext] }));
+ok(r.ok && r.envoyes === 2 && srv.gmails.some(x => x.to === 'jacques.klein@pt.lu'), 'après l’essai : membre et personne hors liste reçoivent chacun le leur');
+
 console.log('Pièces jointes');
 let drive_vieux;
 const pdf = Buffer.from('%PDF-1.4 programme').toString('base64');

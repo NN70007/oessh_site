@@ -38,6 +38,7 @@ var MODELES = [
 /* ── État ── */
 var D = null;              // données du serveur : casquettes, groupes, membres, historique
 var MEMBRES = {};          // id -> membre
+var EXTERNES = {};         // id -> personne hors liste (ajoutée à la main, absente du fichier des membres)
 var choisis = {};          // id -> true (destinataires cochés)
 var groupesCoches = {};    // id de groupe -> true
 var essaiOk = "";          // empreinte du texte dont l'essai a été envoyé
@@ -161,13 +162,59 @@ $("in-recherche").addEventListener("input", function () {
   if (q.length < 2 || !D) { box.style.display = "none"; return; }
   var res = D.membres.filter(function (m) { return nomComplet(m).toLowerCase().indexOf(q) > -1; }).slice(0, 12);
   box.innerHTML = res.length ? res.map(function (m) { return '<button type="button" data-ajout="' + E.esc(m.id) + '">' + E.esc(nomComplet(m)) + (m.sansCourriel ? " (sans courriel)" : "") + "</button>"; }).join("") : '<div class="hint" style="padding:8px 14px">Aucun résultat.</div>';
+  // Adresse e-mail tapée : proposer d'écrire à cette personne hors liste
+  if (ADRESSE.test(q)) box.innerHTML += '<button type="button" class="hors-prop" data-hors="' + E.esc(q) + '">Écrire à ' + E.esc(q) + " (personne hors liste)…</button>";
   box.style.display = "block";
 });
 $("res-recherche").addEventListener("click", function (ev) {
+  var h = ev.target.closest("[data-hors]");
+  if (h) { ouvrirHors(h.dataset.hors); $("in-recherche").value = ""; $("res-recherche").style.display = "none"; return; }
   var b = ev.target.closest("[data-ajout]");
   if (!b) return;
   choisis[b.dataset.ajout] = true;
   $("in-recherche").value = ""; $("res-recherche").style.display = "none";
+  maj();
+});
+
+/* ── Personne hors liste : nom, adresse et formule d'appel saisis à la main (jamais ajoutée au fichier des membres) ── */
+var ADRESSE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;   // même règle que le serveur
+var POLITESSE = {   // même texte que politesse_() dans Code.gs
+  "Éminence,": "Je vous prie d’agréer, Éminence, l’expression de mon profond respect.",
+  "Monseigneur,": "Je vous prie d’agréer, Monseigneur, l’expression de mon profond respect.",
+  "Monsieur l’Abbé,": "Je vous prie d’agréer, Monsieur l’Abbé, l’expression de mes sentiments respectueux.",
+  "Excellence,": "Je vous prie d’agréer, Excellence, l’expression de ma haute et respectueuse considération.",
+  "Cher Confrère,": "Avec mes sentiments fraternels et chevaleresques.",
+  "Chère Consœur,": "Avec mes sentiments fraternels et chevaleresques.",
+  "Madame,": "Je vous prie d’agréer, Madame, l’expression de mes sentiments distingués.",
+  "Monsieur,": "Je vous prie d’agréer, Monsieur, l’expression de mes sentiments distingués."
+};
+function ouvrirHors(email) {
+  $("hors").hidden = false; $("btn-hors").setAttribute("aria-expanded", "true");
+  if (email) $("hx-email").value = email;
+  $(email ? "hx-nom" : "hx-prenom").focus();
+}
+$("btn-hors").addEventListener("click", function () {
+  if ($("hors").hidden) ouvrirHors(); else { $("hors").hidden = true; this.setAttribute("aria-expanded", "false"); }
+});
+$("hx-ajouter").addEventListener("click", function () {
+  var appel = $("hx-appel").value, prenom = $("hx-prenom").value.trim(), nom = $("hx-nom").value.trim(), email = $("hx-email").value.trim().toLowerCase();
+  var msg = function (t) { $("hx-msg").textContent = t; $("hx-msg").style.color = "#a30000"; };
+  if (!nom) { msg("Indiquez au moins le nom."); $("hx-nom").focus(); return; }
+  if (!ADRESSE.test(email)) { msg("Adresse e-mail invalide."); $("hx-email").focus(); return; }
+  var deja = Object.keys(EXTERNES).filter(function (id) { return EXTERNES[id].email === email; })[0];
+  var id = deja || "x" + Math.random().toString(36).slice(2, 12);
+  var p = { id: id, externe: true, email: email, prenom: prenom, nom: nom, appel: appel, politesse: POLITESSE[appel] || "", feminin: /^(Madame|Chère)/.test(appel), sansCourriel: false };
+  EXTERNES[id] = p; MEMBRES[id] = p; choisis[id] = true;
+  ["hx-prenom", "hx-nom", "hx-email"].forEach(function (k) { $(k).value = ""; });
+  $("hx-msg").style.color = ""; $("hx-msg").textContent = nomComplet(p) + " ajouté(e) aux destinataires. Vous pouvez en ajouter une autre.";
+  maj();
+});
+["hx-prenom", "hx-nom", "hx-email"].forEach(function (k) { $(k).addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); $("hx-ajouter").click(); } }); });
+/* Décocher une personne ajoutée individuellement (membre ou hors liste) la retire des destinataires */
+$("ajouts").addEventListener("change", function (ev) {
+  var t = ev.target;
+  if (!t.dataset.pers) return;
+  if (t.checked) choisis[t.dataset.pers] = true; else delete choisis[t.dataset.pers];
   maj();
 });
 
@@ -190,7 +237,9 @@ function maj() {
   // Personnes ajoutées hors groupe
   var hors = ids.filter(function (id) { return !D.groupes.some(function (g) { return groupesCoches[g.id] && g.ids.indexOf(id) > -1; }); });
   $("ajouts").innerHTML = hors.length ? '<div class="hint">Ajoutés individuellement :</div>' + hors.map(function (id) {
-    return '<label class="pers"><input type="checkbox" checked data-pers="' + E.esc(id) + '"> ' + E.esc(nomComplet(MEMBRES[id])) + '<span class="ap">' + E.esc(MEMBRES[id].appel) + "</span></label>";
+    var m = MEMBRES[id];
+    return '<label class="pers"><input type="checkbox" checked data-pers="' + E.esc(id) + '"> ' + E.esc(nomComplet(m)) +
+      (m.externe ? '<span class="ext" title="' + E.esc(m.email) + '">hors liste · ' + E.esc(m.email) + "</span>" : "") + '<span class="ap">' + E.esc(m.appel) + "</span></label>";
   }).join("") : "";
   // Aperçu
   var sel = $("in-apercu"), avant = sel.value;
@@ -308,7 +357,8 @@ function dessinerApercu() {
 
 /* ── Essai et envoi ── */
 function etat(txt, ok) { var el = $("etat"); el.textContent = txt; el.className = "etat visible " + (ok ? "ok" : "ko"); }
-function demande() { return { casquette: $("in-casq").value, repondreA: repondre(), objet: $("in-objet").value.trim(), corps: $("in-corps").value, pieces: PIECES.map(function (p) { return p.id; }), evenement: evtChoisi(), perso: $("in-perso").value }; }
+function demande() { return { casquette: $("in-casq").value, repondreA: repondre(), objet: $("in-objet").value.trim(), corps: $("in-corps").value, pieces: PIECES.map(function (p) { return p.id; }), evenement: evtChoisi(), perso: $("in-perso").value, externes: externesChoisis() }; }
+function externesChoisis() { return Object.keys(EXTERNES).filter(function (id) { return choisis[id]; }).map(function (id) { var p = EXTERNES[id]; return { id: id, appel: p.appel, prenom: p.prenom, nom: p.nom, email: p.email }; }); }
 function copies() { return $("in-copie").value.split(/[,;\s]+/).map(function (a) { return a.trim().toLowerCase(); }).filter(Boolean); }
 /* Texte {perso} d'un destinataire : ligne « Prénom NOM : texte », comparée sans casse, accents ni ordre des mots (même règle que le serveur) */
 function normNom(s) { return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]+/g, " ").trim(); }

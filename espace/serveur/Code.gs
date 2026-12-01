@@ -1428,7 +1428,7 @@ function mailEssai_(u, req) {
   exigerEnvois_(u);
   var P = preparerMail_(u, req);
   verifierAlias_();
-  var membres = lireMembres_();
+  var membres = lireMembres_().concat(externes_(req.externes));
   var modele = membres.filter(function (m) { return m.id === String(req.apercu || ''); })[0] ||
     { nom: '', prenom: '', appel: 'Cher Confrère,', groupe: 'lt' };
   P.suivi = adresseSuivi_('essai');   // l'essai montre exactement ce que recevront les destinataires
@@ -1444,7 +1444,7 @@ function mailEnvoyer_(u, req) {
   exigerEnvois_(u);
   var P = preparerMail_(u, req);
   var ids = (Array.isArray(req.ids) ? req.ids : []).map(String);
-  var membres = lireMembres_();
+  var membres = lireMembres_().concat(externes_(req.externes));   // + personnes hors liste saisies à la main
   var cibles = membres.filter(function (m) { return ids.indexOf(m.id) > -1; });
   if (!cibles.length) throw refus_('Aucun destinataire sélectionné.', 'donnees');
   // Essai obligatoire, sauf pour une seule personne sans pièce jointe : l'aperçu montre alors exactement ce qu'elle reçoit.
@@ -1483,6 +1483,24 @@ function mailEnvoyer_(u, req) {
 
 /** Une seule personne (avec adresse) et aucune pièce jointe : l'essai n'est pas exigé. */
 function essaiFacultatif_(cibles, P) { return cibles.length === 1 && !!cibles[0].email && !P.pj.ids.length; }
+
+/** Personnes hors liste (absentes du fichier des membres) : nom, adresse et formule d'appel saisis dans la page.
+    Identifiant « x… » choisi par la page ; la formule d'appel doit être l'une de celles de la charte. Jamais enregistrées ailleurs que dans le journal de l'envoi. */
+var APPELS_HORS_LISTE = ['Monsieur,', 'Madame,', 'Cher Confrère,', 'Chère Consœur,', 'Monsieur l’Abbé,', 'Monseigneur,', 'Excellence,', 'Éminence,'];
+function externes_(v) {
+  var out = [], vus = {};
+  (Array.isArray(v) ? v : []).slice(0, 50).forEach(function (x) {
+    x = x || {};
+    var id = String(x.id || ''), email = norm_(x.email), nom = texte_(x.nom, 80), prenom = texte_(x.prenom, 80), appel = String(x.appel || '');
+    if (!/^x[a-z0-9]{4,16}$/.test(id) || vus[id]) return;
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email)) throw refus_('Adresse invalide pour la personne hors liste : ' + (email || '(vide)') + '.', 'donnees');
+    if (!nom) throw refus_('Indiquez le nom de la personne hors liste (' + email + ').', 'donnees');
+    if (APPELS_HORS_LISTE.indexOf(appel) < 0) throw refus_('Formule d’appel inconnue pour ' + email + '.', 'donnees');
+    vus[id] = 1;
+    out.push({ id: id, externe: true, nom: nom, prenom: prenom, email: email, appel: appel, politesse: politesse_(appel), civilite: '', titre: '', groupe: 'hors liste', sousGroupe: '' });
+  });
+  return out;
+}
 
 /** Adresses « Copie à » : 5 au plus, valides, sans doublon. */
 function adressesCopie_(v) {

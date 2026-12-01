@@ -76,6 +76,15 @@
 #res-recherche button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 14px; cursor: pointer; font-size: 14px; }
 #res-recherche button:hover { background: var(--cardinal-soft); }
 #ajouts .pers { padding: 2px 0; }
+.pers .ext { font-size: 11px; color: var(--ink-mute); border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; margin-left: 6px; }
+.hors { border: 1px solid var(--line); border-radius: 3px; padding: 14px; margin-top: 10px; background: var(--bg-soft); }
+.hors-grille { display: grid; grid-template-columns: 170px 1fr 1fr; gap: 10px; }
+.hors-grille .plein { grid-column: 1 / -1; }
+@media (max-width: 640px) { .hors-grille { grid-template-columns: 1fr; } }
+.hors input[type=text], .hors input[type=email], .hors select { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 3px;
+  padding: 9px 12px; font-family: var(--sans); font-size: 14px; color: var(--ink); background: var(--bg); }
+.hors input:focus, .hors select:focus { outline: none; border-color: var(--cardinal); }
+#res-recherche .hors-prop { color: var(--cardinal); }
 
 /* Aperçu : rendu proche du courriel envoyé */
 .mail-prev { background: #f7f4ee; padding: 14px; border-radius: 4px; }
@@ -276,6 +285,28 @@ a.rep-maj { display: inline-block; text-decoration: none; color: var(--ink); }
               <input type="text" id="in-recherche" placeholder="Nom ou prénom" autocomplete="off">
               <div id="res-recherche"></div>
               <div id="ajouts"></div>
+            </div>
+            <div class="fg" style="margin-top:-10px">
+              <button type="button" class="btn-l" id="btn-hors" aria-expanded="false">+ Personne hors liste</button>
+              <div class="hors" id="hors" hidden>
+                <div class="hors-grille">
+                  <select id="hx-appel" aria-label="Formule d’appel">
+                    <option value="Monsieur,">Monsieur</option>
+                    <option value="Madame,">Madame</option>
+                    <option value="Cher Confrère,">Cher Confrère</option>
+                    <option value="Chère Consœur,">Chère Consœur</option>
+                    <option value="Monsieur l’Abbé,">Monsieur l’Abbé</option>
+                    <option value="Monseigneur,">Monseigneur</option>
+                    <option value="Excellence,">Excellence</option>
+                    <option value="Éminence,">Éminence</option>
+                  </select>
+                  <input type="text" id="hx-prenom" placeholder="Prénom" autocomplete="off">
+                  <input type="text" id="hx-nom" placeholder="NOM" autocomplete="off">
+                  <input type="email" id="hx-email" class="plein" placeholder="adresse@exemple.lu" autocomplete="off">
+                </div>
+                <div class="ce-btns" style="margin-top:10px"><button type="button" class="btn-l" id="hx-ajouter">Ajouter aux destinataires</button></div>
+                <div class="hint" id="hx-msg">Pour écrire à une personne qui n’est pas dans le fichier des membres. Elle reçoit le courriel à son nom, avec la formule d’appel choisie, et les boutons de réponse s’il y a une invitation. Elle n’est pas ajoutée au fichier.</div>
+              </div>
             </div>
             <div class="ce-total" id="total"></div>
             <div class="hint" id="sans-courriel"></div>
