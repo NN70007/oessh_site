@@ -23,7 +23,7 @@ var tasks=[], activity=[], jalons=[], personnes=[], programme=[], organisation=[
 var view="ensemble", poleFocus=null, poleFilter="tous", progFilter="tout", editing=null, busy={};
 try{ var v=localStorage.getItem("ret27_view"); if(v) view=v; }catch(e){}
 // Lien direct vers un onglet : retraite.html#carnet, #programme…
-var vh=location.hash.replace("#",""); if(/^(ensemble|programme|carnet|mes|poles|contacts|qui)$/.test(vh)) view=vh;
+var vh=location.hash.replace("#",""); if(/^(ensemble|programme|carnet|presentations|mes|poles|contacts|qui)$/.test(vh)) view=vh;
 
 function canWrite(){ return user.ret==="organisateur"||user.ret==="contributeur"; }
 function isOrg(){ return user.ret==="organisateur"; }
@@ -401,6 +401,44 @@ function vCarnet(){
     (carnet.length||carnetEdit==="new"?"":'<div class="empty-row">La liste des documents n\'est pas encore établie.</div>')+'</div>';
   return h+'</div></section>';
 }
+/* ---------- Présentations projetées (dépôt public par lien personnel, organisateurs) ---------- */
+var depot=null, depotErr="", depotCharge=false;
+async function chargerDepot(){
+  if(depotCharge) return; depotCharge=true;
+  try{ depot=await E.api("depot.liste"); depotErr=""; }catch(e){ depotErr=e.message; }
+  depotCharge=false; if(view==="presentations"&&!dialogOpen()) render();
+}
+function moDepot(n){ return n>=1048576?(n/1048576).toFixed(1).replace(/\.0$/,"").replace(".",",")+" Mo":Math.max(1,Math.round(n/1024))+" Ko"; }
+function vPresentations(){
+  var h='<section class="block"><div class="container">'+head("— Présentations","Projection","Les supports projetés pendant le week-end.","Chaque intervenant dépose son support avec son lien personnel, sans compte ni mot de passe ; le fichier est nommé et classé dans l\'ordre du programme. Cochez « pas de support » pour une intervention sans projection : elle ne sera plus relancée.");
+  if(!depot){ if(!depotErr) chargerDepot(); return h+'<div class="empty-row">'+(depotErr?esc(depotErr):"Chargement…")+'</div></div></section>'; }
+  var sans=depot.sansSupport||[], recus=0;
+  var lignes=depot.creneaux.map(function(c){
+    var f=c.fichiers||[], ss=sans.indexOf(c.n)>-1; if(f.length||ss) recus++;
+    var lien=(depot.personnes.filter(function(p){return p.nom===c.intervenant;})[0]||{}).lien||"";
+    return '<div class="carnet-item'+(f.length?" mine":"")+'"><div class="hr">'+esc(c.n)+'</div><div class="t">'+
+      '<div class="title">'+esc(c.titre)+'</div><div class="by">'+esc(c.quand.charAt(0).toUpperCase()+c.quand.slice(1))+' · '+esc(c.intervenant)+'</div>'+
+      (f.length?'<ul class="docs">'+f.map(function(x){return '<li><button type="button" class="link" data-act="depot-get" data-id="'+esc(x.id)+'"'+(busy["dg"+x.id]?" disabled":"")+'>'+(busy["dg"+x.id]?"Téléchargement…":esc(x.nom))+'</button> <span class="carnet-note">('+moDepot(x.taille||0)+')</span></li>';}).join("")+'</ul>'
+        :'<div class="doc-vide">'+(ss?"Pas de support pour cette intervention.":"En attente.")+'</div>')+
+      '<div class="row" style="gap:14px;margin-top:6px;flex-wrap:wrap"><label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" data-act="depot-sans" data-n="'+esc(c.n)+'"'+(ss?" checked":"")+(f.length?" disabled":"")+'> pas de support</label>'+
+      (lien?'<button type="button" class="btn btn-ghost btn-sm" data-act="copy" data-v="'+esc(lien)+'">Copier le lien de '+esc(c.intervenant.split(" ")[0])+'</button>':"")+'</div></div></div>';
+  }).join("");
+  var auj=todayStr(), proch=(depot.relances||[]).filter(function(d){return d>=auj;});
+  h+='<div class="prog-bar"><span class="eyebrow">'+depot.creneaux.length+' interventions · '+recus+' réglée'+(recus>1?"s":"")+' (reçue ou sans support)</span>'+
+    '<span class="row"><button type="button" class="btn btn-ghost btn-sm" data-act="depot-reload">Actualiser</button><a class="btn btn-primary btn-sm" href="'+esc(depot.dossier)+'" target="_blank" rel="noopener">Ouvrir le dossier Drive</a></span></div>'+
+    '<p class="carnet-note" style="margin:0 0 14px">Relances automatiques aux intervenants dont un support manque : '+(proch.length?proch.map(function(d){return fDate(d);}).join(", "):"terminées")+'. Date limite : 2 janvier 2027.</p>';
+  return h+'<div class="carnet">'+lignes+'</div></div></section>';
+}
+async function depotGet(id){
+  busy["dg"+id]=1; render();
+  try{ enregistrer(await E.api("depot.telecharger",{id:id})); }catch(e){ toast(e.message); }
+  delete busy["dg"+id]; render();
+}
+async function depotSans(n,v){
+  try{ var o=await E.api("depot.marquer",{n:n,sansSupport:v}); if(depot) depot.sansSupport=o.sansSupport; toast(v?"Noté : pas de support":"Support de nouveau attendu"); }
+  catch(e){ toast(e.message); }
+  render();
+}
 var docInput=document.createElement("input"); docInput.type="file"; docInput.hidden=true; docInput.multiple=true;
 docInput.accept=".pdf,.doc,.docx,.odt,.ppt,.pptx,.txt,.jpg,.jpeg,.png";
 document.body.appendChild(docInput);
@@ -459,11 +497,11 @@ async function docGet(id,cle,action){
 var docDelArmed=null;
 
 /* ---------- Rendu ---------- */
-var TABS=[["ensemble","Vue d'ensemble"],["programme","Programme"],["carnet","Carnet"],["mes","Mes tâches"],["poles","Par pôle"],["contacts","Équipes & contacts"],["qui","Qui s'en charge ?"]];
+var TABS=[["ensemble","Vue d'ensemble"],["programme","Programme"],["carnet","Carnet"],["presentations","Présentations"],["mes","Mes tâches"],["poles","Par pôle"],["contacts","Équipes & contacts"],["qui","Qui s'en charge ?"]];
 function renderChrome(){
   var fr=tasks.filter(function(t){return isFree(t)&&t.statut!=="fait";}).length;
   var mineN=tasks.filter(function(t){return t.resp.indexOf(me)>-1&&t.statut!=="fait";}).length;
-  var tabs=TABS.filter(function(x){return !(user.ret==="intervenant"&&x[0]==="qui");}).map(function(x){
+  var tabs=TABS.filter(function(x){return !(user.ret==="intervenant"&&x[0]==="qui")&&!(x[0]==="presentations"&&!isOrg());}).map(function(x){
     var pend=programme.filter(function(c){return c.jour!=="notes"&&isPending(c);}).length;
     var badge=x[0]==="programme"&&pend?' <span class="badge">'+pend+'</span>':x[0]==="qui"&&fr?' <span class="badge">'+fr+'</span>':(x[0]==="mes"&&mineN?' <span class="badge quiet">'+mineN+'</span>':"");
     return '<button class="nav-tab'+(x[0]===view?" active":"")+'" type="button" data-act="tab" data-tab="'+x[0]+'" role="tab" aria-selected="'+(x[0]===view)+'">'+x[1]+badge+'</button>';
@@ -472,7 +510,7 @@ function renderChrome(){
 }
 function render(){
   var sx=window.scrollY;
-  var html={ensemble:vEnsemble,programme:vProgramme,carnet:vCarnet,mes:vMes,poles:vPoles,contacts:vContacts,qui:vQui}[view]||vEnsemble;
+  var html={ensemble:vEnsemble,programme:vProgramme,carnet:vCarnet,presentations:vPresentations,mes:vMes,poles:vPoles,contacts:vContacts,qui:vQui}[view]||vEnsemble;
   var m=$("#view"); var changed=m.dataset.view!==view;
   m.innerHTML='<div class="view">'+html()+'</div>';
   if(!changed){ m.firstChild.style.animation="none"; window.scrollTo(0,sx); }
@@ -651,6 +689,8 @@ document.addEventListener("click",function(e){
   else if(a==="doc-up"){ docCible={cid:b.dataset.cid,rep:b.dataset.rep||""}; docInput.click(); }
   else if(a==="doc-get") docGet(b.dataset.id,"get"+b.dataset.id,"ret.docTelecharger");
   else if(a==="doc-zip") docGet(null,"zip","ret.docTout");
+  else if(a==="depot-get") depotGet(b.dataset.id);
+  else if(a==="depot-reload"){ depot=null; depotErr=""; render(); }
   else if(a==="carnet-new"){ carnetEdit="new"; render(); }
   else if(a==="carnet-edit"){ carnetEdit=b.dataset.id; render(); }
   else if(a==="carnet-annuler"){ carnetEdit=null; render(); }
@@ -658,7 +698,8 @@ document.addEventListener("click",function(e){
   else if(a==="doc-del"){ if(docDelArmed!==b.dataset.id){ docDelArmed=b.dataset.id; b.textContent="Confirmer le retrait"; setTimeout(function(){ if(docDelArmed===b.dataset.id){ docDelArmed=null; render(); } },4000); } else { docDelArmed=null; call("ret.docSupprimer",{id:b.dataset.id},"Document retiré"); } }
   else if(a==="copy"){
     var v=b.dataset.v;
-    try{ navigator.clipboard.writeText(v).then(function(){toast("Numéro copié : "+v);},function(){toast("Sélectionnez le numéro pour le copier.");}); }
+    var estLien=/^https?:/.test(v);
+    try{ navigator.clipboard.writeText(v).then(function(){toast(estLien?"Lien copié":"Numéro copié : "+v);},function(){toast("Sélectionnez le numéro pour le copier.");}); }
     catch(x){ toast("Sélectionnez le numéro pour le copier."); }
   }
 });
@@ -672,6 +713,7 @@ document.addEventListener("submit",function(e){
 document.addEventListener("change",function(e){
   var s=e.target;
   if(s.dataset&&s.dataset.act==="assign"&&s.value) assign(s.dataset.id,s.value);
+  if(s.dataset&&s.dataset.act==="depot-sans") depotSans(s.dataset.n,s.checked);
 });
 
 E.renderFoot();

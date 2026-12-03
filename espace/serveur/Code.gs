@@ -126,6 +126,8 @@ function route_(req) {
     case 'ret.docSupprimer': return docSupprimer_(PROJETS.ret, user, req.id);
     case 'ret.docTout': return docTout_(PROJETS.ret, user);
     case 'depot.liste': return depotListe_(user);
+    case 'depot.marquer': return depotMarquer_(user, req);
+    case 'depot.telecharger': return depotTelecharger_(user, req.id);
     case 'ret.carnetEnregistrer': return carnetEnregistrer_(PROJETS.ret, user, req.entree);
     case 'ret.carnetSupprimer': return carnetSupprimer_(PROJETS.ret, user, req.id);
     case 'acces.lister': return accesLister_(user);
@@ -2398,6 +2400,7 @@ function bilanTexte_(r, evt, quotidien, section) {
 
 /* ---- Rappels : déclencheur quotidien (Déclencheurs > Ajouter > rappelsInscriptions > tous les jours, 8 h - 9 h) ---- */
 function rappelsInscriptions() {
+  try { rappelsDepot_(); } catch (e) { console.error('Relances du dépôt : ' + (e && e.stack || e)); }
   var envois = lire_('JournalEnvois').filter(function (r) { return r.Type === 'envoi' && r.Id && r.Evenement; });
   if (!envois.length) return;
   var lignes = lignesInsc_(), membres = null, journal = [], remplacee = invitationsRemplacees_(envois, lignes);
@@ -2597,6 +2600,91 @@ function depotRetirer_(req) {
 function depotListe_(u) {
   if (!(u.admin || u.gestion || u[PROJETS.ret.droit] === 'organisateur')) throw refus_('Réservé aux organisateurs du week-end.', 'droits');
   var personnes = Object.keys(DEPOT_PERSONNES).map(function (p) { return { p: p, nom: DEPOT_PERSONNES[p], lien: URL_DEPOT + '?t=' + jetonDepot_(p) }; });
-  return { ok: true, dossier: dossierDepot_().getUrl(), personnes: personnes,
+  return { ok: true, dossier: dossierDepot_().getUrl(), personnes: personnes, sansSupport: depotSansSupport_(), relances: DEPOT_RELANCES,
     creneaux: DEPOT_CRENEAUX.map(function (c) { var v = depotVue_(c); v.intervenant = DEPOT_PERSONNES[c.p]; return v; }) };
+}
+
+/* ---------- Relances automatiques du dépôt ---------- */
+/* Lancées par le déclencheur quotidien « rappelsInscriptions » : aux dates DEPOT_RELANCES (la dernière = jour de la date limite),
+   chaque intervenant à qui il manque au moins une intervention (ni fichier déposé, ni « pas de support » coché par un organisateur)
+   reçoit une relance en réponse au courriel « (Suite) … votre lien personnel de dépôt » (même objet précédé de « Re: »),
+   au nom et avec la signature de l'auteur de ce courriel, avec son lien personnel. Un récapitulatif part ensuite à l'auteur. */
+var DEPOT_RELANCES = ['2026-12-15', '2026-12-22', '2026-12-29', '2027-01-02'];
+var DEPOT_OBJET_SUITE = 'votre lien personnel de dépôt';
+var DEPOT_EXTERNES = { neckebroeck: { email: 'dominique.neckebroeck@wanadoo.fr', appel: 'Cher Confrère,' }, schmit: { email: 'directrice.cfd@cathol.lu', appel: 'Madame,' } };
+/** Interventions marquées « pas de support » par les organisateurs (numéros séparés par des virgules). */
+function depotSansSupport_() { return prop_('RET_DEPOT_SANS_SUPPORT').split(',').filter(Boolean); }
+function depotMarquer_(u, req) {
+  if (!(u.admin || u.gestion || u[PROJETS.ret.droit] === 'organisateur')) throw refus_('Réservé aux organisateurs du week-end.', 'droits');
+  var n = String(req.n || '');
+  if (!DEPOT_CRENEAUX.some(function (c) { return c.n === n; })) throw refus_('Intervention introuvable.', 'introuvable');
+  var l = depotSansSupport_().filter(function (x) { return x !== n; });
+  if (req.sansSupport) l.push(n);
+  PropertiesService.getScriptProperties().setProperty('RET_DEPOT_SANS_SUPPORT', l.sort().join(','));
+  journal_(u.email, 'depot.marquer', n + (req.sansSupport ? ' : pas de support' : ' : support attendu'));
+  return { ok: true, sansSupport: l };
+}
+/** Interventions encore attendues pour un intervenant. */
+function depotManquants_(p) {
+  var sans = depotSansSupport_();
+  return DEPOT_CRENEAUX.filter(function (c) { return c.p === p && sans.indexOf(c.n) < 0 && !depotFichiers_(c).length; });
+}
+function rappelsDepot_() {
+  var auj = aujourdhui_(), props = PropertiesService.getScriptProperties();
+  var dues = DEPOT_RELANCES.filter(function (d) { return d <= auj && !props.getProperty('depotRelance:' + d); });
+  if (!dues.length) return;
+  dues.forEach(function (d) { props.setProperty('depotRelance:' + d, auj); });   // une date manquée n'est rattrapée qu'une fois
+  if (auj > DEPOT_RELANCES[DEPOT_RELANCES.length - 1]) return;
+  var suite = lire_('JournalEnvois').filter(function (r) { return r.Type === 'envoi' && String(r.Objet).indexOf(DEPOT_OBJET_SUITE) > -1; })
+    .sort(function (a, b) { return Number(b.Date) - Number(a.Date); })[0];
+  if (!suite) return;
+  var acces = accesPour_(suite.Qui);
+  if (!acces) return;
+  var u = userFromRow_(acces, suite.Qui);
+  var casq = casquettesDe_(u).filter(function (c) { return c.code === suite.Casquette; })[0];
+  if (!casq) return;
+  if (suite.RepondreA) casq.repondreA = suite.RepondreA;
+  var recus = [];
+  try { recus = JSON.parse(suite.Destinataires || '[]'); } catch (e) { recus = []; }
+  var membres = null, dernier = auj >= DEPOT_RELANCES[DEPOT_RELANCES.length - 1], faits = [], echecs = [];
+  Object.keys(DEPOT_PERSONNES).forEach(function (p) {
+    var manque = depotManquants_(p);
+    if (!manque.length) return;
+    var nom = DEPOT_PERSONNES[p];
+    // Adresse : celle du courriel « (Suite) », sinon le fichier des membres, sinon les personnes hors liste connues
+    var r = recus.filter(function (x) { return memeNom_(x[0], nom); })[0];
+    membres = membres || lireMembres_();
+    var m = membres.filter(function (x) { return memeNom_((x.prenom ? x.prenom + ' ' : '') + x.nom, nom); })[0];
+    var ext = DEPOT_EXTERNES[p];
+    var email = r ? r[1] : m ? m.email : ext ? ext.email : '';
+    if (!email) { echecs.push(nom + ' (pas d’adresse)'); return; }
+    var dest = m || { id: 'x' + p, nom: nom.split(' ').slice(1).join(' '), prenom: nom.split(' ')[0], appel: ext ? ext.appel : 'Madame, Monsieur,', civilite: '' };
+    var corps = '{appel}\n\n' + (dernier ? 'C’est aujourd’hui la date limite pour déposer les supports du week-end de formation des 9 et 10 janvier. ' : 'Petit rappel pour le week-end de formation des 9 et 10 janvier. ') +
+      'Je n’ai pas encore reçu votre support pour :\n\n' +
+      manque.map(function (c) { return '- **' + c.quand.charAt(0).toUpperCase() + c.quand.slice(1) + '** : ' + c.titre; }).join('\n') +
+      '\n\nVous pouvez le déposer avec votre lien personnel, sans compte ni mot de passe :\n' + URL_DEPOT + '?t=' + jetonDepot_(p) +
+      (dernier ? '' : '\n\nMerci de le faire au plus tard le **' + DEPOT_LIMITE + '**.') +
+      '\n\nSi vous n’avez pas de support à projeter, un simple mot de réponse me permettra de le noter.\n\n{politesse}';
+    var P = { casq: casq, objet: 'Re: ' + suite.Objet, corps: corps, pj: { ids: [], noms: [], blobs: [] }, suivi: suite.Id ? adresseSuivi_(suite.Id) : '', evt: null, perso: [] };
+    try { expedier_(P, email, composerMail_(u, P, dest, ''), P.objet); faits.push(nom + ' (' + manque.map(function (c) { return c.n; }).join(', ') + ')'); }
+    catch (e) { echecs.push(nom); console.error('Relance dépôt non envoyée à ' + nom + ' : ' + e); }
+  });
+  journal_('automatique', 'depot.relance', auj + ' : ' + faits.length + ' relance(s)' + (echecs.length ? ', échecs : ' + echecs.join(', ') : ''));
+  try {
+    GmailApp.sendEmail(suite.Qui, 'Dépôt des présentations : ' + (faits.length ? faits.length + ' relance' + (faits.length > 1 ? 's' : '') + ' envoyée' + (faits.length > 1 ? 's' : '') : 'tout est arrivé'),
+      'Bonjour,\n\n' + (faits.length ? 'Relance du ' + auj + ' envoyée à :\n' + faits.map(function (x) { return '- ' + x; }).join('\n') : 'Toutes les interventions ont un support déposé ou sont marquées « pas de support » : aucune relance envoyée.') +
+      (echecs.length ? '\n\nNon envoyées : ' + echecs.join(', ') : '') + '\n\nDossier des présentations : ' + dossierDepot_().getUrl(),
+      { from: CONFIG.ENVOI_ALIAS, name: 'Courrier e-mail OESSH' });
+  } catch (e) { console.error('Récapitulatif des relances non envoyé : ' + e); }
+}
+/** Organisateurs : télécharger un fichier déposé (contenu en base64, comme les documents du carnet). */
+function depotTelecharger_(u, id) {
+  if (!(u.admin || u.gestion || u[PROJETS.ret.droit] === 'organisateur')) throw refus_('Réservé aux organisateurs du week-end.', 'droits');
+  var f;
+  try { f = DriveApp.getFileById(String(id || '')); } catch (e) { f = null; }
+  var dossier = dossierDepot_().getId(), dedans = false;
+  if (f) { var it = f.getParents(); while (it.hasNext()) if (it.next().getId() === dossier) dedans = true; }
+  if (!f || !dedans || f.isTrashed()) throw refus_('Fichier introuvable.', 'introuvable');
+  var b = f.getBlob();
+  return { ok: true, nom: f.getName(), type: b.getContentType(), contenu: Utilities.base64Encode(b.getBytes()) };
 }
