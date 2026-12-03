@@ -2534,28 +2534,39 @@ function lireJetonDepot_(t) {
 }
 var DEPOT_COURT = { decillia: 'de Cillia' };   // nom de famille dans le nom du fichier, quand il ne se déduit pas du dernier mot
 function depotBase_(c) { return c.n + ' - ' + c.jour + ' ' + c.h + ' - ' + (DEPOT_COURT[c.p] || DEPOT_PERSONNES[c.p].split(' ').slice(-1)[0]) + ' - ' + c.titre; }
+var DOSSIER_DEPOT_ = null;   // gardé le temps d'une requête
 function dossierDepot_() {
+  if (DOSSIER_DEPOT_) return DOSSIER_DEPOT_;
+  DOSSIER_DEPOT_ = dossierDepotTrouver_();
+  return DOSSIER_DEPOT_;
+}
+function dossierDepotTrouver_() {
   var id = prop_('RET_DEPOT_DOSSIER_ID');
   if (id) { try { var d0 = DriveApp.getFolderById(id); if (!d0.isTrashed || !d0.isTrashed()) return d0; } catch (e) { /* dossier supprimé : on le recrée */ } }
   var d = DriveApp.createFolder('Week-end de retraite 2027 - Présentations des intervenants');
   PropertiesService.getScriptProperties().setProperty('RET_DEPOT_DOSSIER_ID', d.getId());
   return d;
 }
-/** Fichiers déposés pour un créneau (nom commençant par « NN - »). */
-function depotFichiers_(c) {
-  var it = dossierDepot_().getFiles(), l = [], pre = c.n + ' - ';
+/** Tous les fichiers du dossier, lus en une seule fois et rangés par numéro d'intervention (« NN - … »). */
+function depotTous_() {
+  var it = dossierDepot_().getFiles(), parN = {};
   while (it.hasNext()) {
     var f = it.next();
-    if (f.isTrashed() || f.getName().indexOf(pre) !== 0) continue;
-    l.push({ id: f.getId(), nom: f.getName(), taille: f.getSize ? f.getSize() : 0, le: f.getDateCreated ? f.getDateCreated().getTime() : 0 });
+    if (f.isTrashed()) continue;
+    var nom = f.getName(), n = nom.slice(0, 2);
+    if (nom.slice(2, 5) !== ' - ') continue;
+    (parN[n] = parN[n] || []).push({ id: f.getId(), nom: nom, taille: f.getSize ? f.getSize() : 0, le: f.getDateCreated ? f.getDateCreated().getTime() : 0 });
   }
-  return l.sort(function (a, b) { return a.nom < b.nom ? -1 : 1; });
+  Object.keys(parN).forEach(function (n) { parN[n].sort(function (a, b) { return a.nom < b.nom ? -1 : 1; }); });
+  return parN;
 }
-function depotVue_(c) { return { n: c.n, quand: c.quand, titre: c.titre, fichier: depotBase_(c), fichiers: depotFichiers_(c) }; }
+/** Fichiers déposés pour un créneau ; « tous » (résultat de depotTous_) évite de relire le dossier. */
+function depotFichiers_(c, tous) { return ((tous || depotTous_())[c.n] || []).slice(); }
+function depotVue_(c, tous) { return { n: c.n, quand: c.quand, titre: c.titre, fichier: depotBase_(c), fichiers: depotFichiers_(c, tous) }; }
 function depotLire_(req) {
   var p = lireJetonDepot_(req.t);
   return { ok: true, nom: DEPOT_PERSONNES[p], limite: DEPOT_LIMITE, max: DEPOT_MAX,
-    creneaux: DEPOT_CRENEAUX.filter(function (c) { return c.p === p; }).map(depotVue_) };
+    creneaux: (function (tous) { return DEPOT_CRENEAUX.filter(function (c) { return c.p === p; }).map(function (c) { return depotVue_(c, tous); }); })(depotTous_()) };
 }
 function depotDeposer_(req) {
   var p = lireJetonDepot_(req.t);
@@ -2601,7 +2612,7 @@ function depotListe_(u) {
   if (!(u.admin || u.gestion || u[PROJETS.ret.droit] === 'organisateur')) throw refus_('Réservé aux organisateurs du week-end.', 'droits');
   var personnes = Object.keys(DEPOT_PERSONNES).map(function (p) { return { p: p, nom: DEPOT_PERSONNES[p], lien: URL_DEPOT + '?t=' + jetonDepot_(p) }; });
   return { ok: true, dossier: dossierDepot_().getUrl(), personnes: personnes, sansSupport: depotSansSupport_(), relances: DEPOT_RELANCES,
-    creneaux: DEPOT_CRENEAUX.map(function (c) { var v = depotVue_(c); v.intervenant = DEPOT_PERSONNES[c.p]; return v; }) };
+    creneaux: (function (tous) { return DEPOT_CRENEAUX.map(function (c) { var v = depotVue_(c, tous); v.intervenant = DEPOT_PERSONNES[c.p]; return v; }); })(depotTous_()) };
 }
 
 /* ---------- Relances automatiques du dépôt ---------- */
@@ -2625,9 +2636,10 @@ function depotMarquer_(u, req) {
   return { ok: true, sansSupport: l };
 }
 /** Interventions encore attendues pour un intervenant. */
-function depotManquants_(p) {
+function depotManquants_(p, tous) {
   var sans = depotSansSupport_();
-  return DEPOT_CRENEAUX.filter(function (c) { return c.p === p && sans.indexOf(c.n) < 0 && !depotFichiers_(c).length; });
+  tous = tous || depotTous_();
+  return DEPOT_CRENEAUX.filter(function (c) { return c.p === p && sans.indexOf(c.n) < 0 && !depotFichiers_(c, tous).length; });
 }
 function rappelsDepot_() {
   var auj = aujourdhui_(), props = PropertiesService.getScriptProperties();
@@ -2646,9 +2658,9 @@ function rappelsDepot_() {
   if (suite.RepondreA) casq.repondreA = suite.RepondreA;
   var recus = [];
   try { recus = JSON.parse(suite.Destinataires || '[]'); } catch (e) { recus = []; }
-  var membres = null, dernier = auj >= DEPOT_RELANCES[DEPOT_RELANCES.length - 1], faits = [], echecs = [];
+  var tous = depotTous_(), membres = null, dernier = auj >= DEPOT_RELANCES[DEPOT_RELANCES.length - 1], faits = [], echecs = [];
   Object.keys(DEPOT_PERSONNES).forEach(function (p) {
-    var manque = depotManquants_(p);
+    var manque = depotManquants_(p, tous);
     if (!manque.length) return;
     var nom = DEPOT_PERSONNES[p];
     // Adresse : celle du courriel « (Suite) », sinon le fichier des membres, sinon les personnes hors liste connues
