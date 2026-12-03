@@ -31,6 +31,10 @@
 .dp-envoi { display: block; width: 100%; box-sizing: border-box; margin-top: 12px; padding: 13px; background: var(--cardinal); color: #fff; border: 0; border-radius: 3px; font: 500 15px var(--sans); cursor: pointer; text-align: center; }
 .dp-envoi.occupe { opacity: .6; cursor: default; }
 .dp-envoi input { display: none; }
+.dp-c { transition: border-color .15s, background .15s; }
+.dp-c.survol { border: 2px dashed var(--cardinal); background: var(--cardinal-soft); padding: 15px 17px; }
+.dp-glisser { text-align: center; font-size: 13px; color: var(--ink-mute); margin-top: 8px; }
+@media (hover: none) { .dp-glisser { display: none; } }
 .dp-msg { margin-top: 10px; padding: 10px 12px; border-radius: 3px; line-height: 1.5; font-size: 14px; display: none; }
 .dp-msg.ok { display: block; background: #eef6ee; border-left: 3px solid #2e7d32; }
 .dp-msg.ko { display: block; background: var(--cardinal-soft); border-left: 3px solid var(--cardinal); }
@@ -48,6 +52,6 @@
   <div id="contenu"><p class="eyebrow">Chargement…</p></div>
 </main>
 <script src="../config.js"></script>
-<script src="page-depot.js?v=20261203a"></script>
+<script src="page-depot.js?v=20261203b"></script>
 </body>
 </html>

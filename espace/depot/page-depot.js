@@ -22,14 +22,14 @@ function carte(c) {
     (f.length ? f.map(function (x) { return '<div class="dp-f"><span class="n">' + esc(x.nom) + (x.taille ? " (" + mo(x.taille) + ")" : "") + '</span><button type="button" data-retirer="' + esc(x.id) + '">Retirer</button></div>'; }).join("")
       : '<div class="dp-vide">Aucun fichier déposé pour l’instant.</div>') +
     '<label class="dp-envoi">' + (f.length ? "Ajouter un autre fichier" : "Choisir et envoyer mon fichier") + '<input type="file" accept=".pdf,.ppt,.pptx,.pps,.ppsx,.odp,.key,.doc,.docx,.jpg,.jpeg,.png,.mp4,.mov,.mp3"></label>' +
-    '<div class="dp-msg"></div></div>';
+    '<div class="dp-glisser">ou glissez-déposez le fichier ici</div><div class="dp-msg"></div></div>';
 }
 
 function dessiner() {
   var plusieurs = D.creneaux.length > 1;
   $("contenu").innerHTML = '<div class="dp-intro"><p class="eyebrow">Week-end de formation · 9 et 10 janvier 2027</p><h1>Bonjour ' + esc(D.nom) + "</h1>" +
     "Déposez ici le support que vous projetterez" + (plusieurs ? ", intervention par intervention" : "") + ". Il sera installé sur l’ordinateur relié au projecteur des Sœurs franciscaines.<br>" +
-    "Merci de le faire <b>au plus tard le " + esc(D.limite) + "</b>. Le nom du fichier est attribué automatiquement : vous n’avez rien à renommer.</div>" +
+    "Merci de le faire <b>au plus tard le " + esc(D.limite) + "</b>. Choisissez le fichier ou glissez-le sur l’intervention. Le nom du fichier est attribué automatiquement : vous n’avez rien à renommer.</div>" +
     D.creneaux.map(carte).join("") +
     '<p class="dp-note">Formats acceptés : PowerPoint, Keynote, PDF, Word, images, vidéo MP4 ou MOV, MP3 ; ' + mo(D.max) + " au maximum par fichier. " +
     "Vous pouvez revenir sur cette page avec le même lien pour ajouter ou remplacer un fichier. Pour un fichier plus lourd ou en cas de difficulté, répondez simplement à l’e-mail reçu.</p>";
@@ -66,6 +66,32 @@ document.addEventListener("change", function (ev) {
   if (inp.type !== "file" || !inp.files || !inp.files[0]) return;
   envoyer(inp.closest(".dp-c"), inp.files[0]);
 });
+/* Glisser-déposer : chaque carte accepte un fichier lâché dessus */
+function cible(ev) { var c = ev.target && ev.target.closest ? ev.target.closest(".dp-c") : null; return c && !c.querySelector(".dp-envoi.occupe") ? c : null; }
+["dragenter", "dragover"].forEach(function (t) {
+  document.addEventListener(t, function (ev) {
+    if (!ev.dataTransfer || Array.prototype.indexOf.call(ev.dataTransfer.types || [], "Files") < 0) return;
+    ev.preventDefault();   // empêche le navigateur d'ouvrir le fichier, même lâché à côté d'une carte
+    var c = cible(ev);
+    ev.dataTransfer.dropEffect = c ? "copy" : "none";
+    Array.prototype.forEach.call(document.querySelectorAll(".dp-c.survol"), function (x) { if (x !== c) x.classList.remove("survol"); });
+    if (c) c.classList.add("survol");
+  });
+});
+document.addEventListener("dragleave", function (ev) {
+  var c = cible(ev);
+  if (c && !c.contains(ev.relatedTarget)) c.classList.remove("survol");
+});
+document.addEventListener("drop", function (ev) {
+  if (!ev.dataTransfer || !ev.dataTransfer.files || !ev.dataTransfer.files.length) return;
+  ev.preventDefault();
+  Array.prototype.forEach.call(document.querySelectorAll(".dp-c.survol"), function (x) { x.classList.remove("survol"); });
+  var c = cible(ev);
+  if (!c) return;
+  if (ev.dataTransfer.files.length > 1) { msg(c, "ko", "Un seul fichier à la fois, s’il vous plaît."); return; }
+  envoyer(c, ev.dataTransfer.files[0]);
+});
+
 document.addEventListener("click", function (ev) {
   var b = ev.target.closest("[data-retirer]");
   if (!b) return;
