@@ -99,6 +99,10 @@ function route_(req) {
   // Page publique d'inscription : lien personnel signé, sans session
   if (a === 'insc.lire') return inscLire_(req);
   if (a === 'insc.repondre') return inscRepondre_(req);
+  // Page publique de dépôt des présentations : lien personnel signé, sans session
+  if (a === 'depot.lire') return depotLire_(req);
+  if (a === 'depot.deposer') return depotDeposer_(req);
+  if (a === 'depot.retirer') return depotRetirer_(req);
 
   // Actions avec session
   var user = userFromToken_(req.token);
@@ -121,6 +125,7 @@ function route_(req) {
     case 'ret.docTelecharger': return docTelecharger_(PROJETS.ret, user, req.id);
     case 'ret.docSupprimer': return docSupprimer_(PROJETS.ret, user, req.id);
     case 'ret.docTout': return docTout_(PROJETS.ret, user);
+    case 'depot.liste': return depotListe_(user);
     case 'ret.carnetEnregistrer': return carnetEnregistrer_(PROJETS.ret, user, req.entree);
     case 'ret.carnetSupprimer': return carnetSupprimer_(PROJETS.ret, user, req.id);
     case 'acces.lister': return accesLister_(user);
@@ -2475,4 +2480,123 @@ function rappelsInscriptions() {
     } catch (e) { console.error('Récapitulatif non envoyé : ' + e); }
   });
   if (journal.length) journal_('système', 'inscriptions.rappels', journal.length + ' rappel(s) : ' + journal.slice(0, 20).join(', '));
+}
+
+/* ======================= Dépôt des présentations du week-end de retraite ======================= */
+/* Page publique espace/depot/ : chaque intervenant reçoit un lien personnel signé (?t=…), sans connexion ni compte Google.
+   La page affiche ses interventions ; il choisit l'intervention et envoie son fichier. Le serveur le nomme
+   lui-même « NN - Jour HHhMM - Nom - Titre.ext » (le numéro range les fichiers dans l'ordre du programme)
+   et le range dans le dossier Drive du compte du script (propriété RET_DEPOT_DOSSIER_ID, créé au premier dépôt).
+   Chaque dépôt est signalé par e-mail au premier administrateur. Liens et état des dépôts : action depot.liste (administrateurs). */
+var URL_DEPOT = 'https://luxembourg.oessh.lu/espace/depot/';
+var DEPOT_MAX = 35 * 1024 * 1024;   // 35 Mo par fichier (limite d'une requête Apps Script : 50 Mo, encodage compris)
+var DEPOT_LIMITE = 'samedi 2 janvier 2027';
+var DEPOT_TYPES = {
+  pdf: 'application/pdf', ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  pps: 'application/vnd.ms-powerpoint', ppsx: 'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
+  odp: 'application/vnd.oasis.opendocument.presentation', key: 'application/x-iwork-keynote-sffkey',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg'
+};
+var DEPOT_PERSONNES = {
+  klein: 'Jacques Klein', buyse: 'Joris Buyse', cranfield: 'Tom Cranfield', decillia: 'Serge de Cillia', mulbach: 'Carlo Mulbach',
+  jabre: 'Fatine Jabre', niedercorn: 'Jean-Baptiste Niedercorn', neckebroeck: 'Dominique Neckebroeck', ducorroy: 'Matthieu Ducorroy',
+  scart: 'Isabelle Scart', schmit: 'Renée Schmit', simpson: 'William Simpson', bache: 'Claude Bache'
+};
+var DEPOT_CRENEAUX = [
+  { n: '01', p: 'klein', jour: 'Samedi', h: '10h00', quand: 'samedi 9 janvier, 10h00', titre: 'Mot de bienvenue et programme' },
+  { n: '02', p: 'buyse', jour: 'Samedi', h: '10h15', quand: 'samedi 9 janvier, 10h15-11h15', titre: 'Actualité des chrétiens en Terre sainte' },
+  { n: '03', p: 'klein', jour: 'Samedi', h: '11h15', quand: 'samedi 9 janvier, 11h15-12h15', titre: 'PLJ et pèlerinage' },
+  { n: '04', p: 'klein', jour: 'Samedi', h: '13h30', quand: 'samedi 9 janvier, 13h30-14h30', titre: "Statuts de l'OESSH" },
+  { n: '05', p: 'cranfield', jour: 'Samedi', h: '14h30', quand: 'samedi 9 janvier, 14h30-14h45', titre: 'Témoignage' },
+  { n: '06', p: 'decillia', jour: 'Samedi', h: '14h45', quand: 'samedi 9 janvier, 14h45-15h00', titre: "Statuts de l'Asbl et Fondation Sainte-Irmine" },
+  { n: '07', p: 'mulbach', jour: 'Samedi', h: '16h00', quand: 'samedi 9 janvier, 16h00-17h00', titre: 'Implication et coopération, projets' },
+  { n: '08', p: 'jabre', jour: 'Samedi', h: '17h00', quand: 'samedi 9 janvier, 17h00-17h15', titre: 'Témoignage' },
+  { n: '09', p: 'klein', jour: 'Samedi', h: '17h15', quand: 'samedi 9 janvier, 17h15-17h30', titre: 'Normes de comportement' },
+  { n: '10', p: 'niedercorn', jour: 'Samedi', h: '17h30', quand: 'samedi 9 janvier, 17h30-18h00', titre: 'Message du Pape lors du Jubilé' },
+  { n: '11', p: 'neckebroeck', jour: 'Samedi', h: '19h00', quand: 'samedi 9 janvier, 19h00-20h00', titre: 'Le chevalier et la dame dans la société actuelle' },
+  { n: '12', p: 'ducorroy', jour: 'Samedi', h: '20h00', quand: 'samedi 9 janvier, 20h00', titre: 'Témoignage' },
+  { n: '13', p: 'scart', jour: 'Samedi', h: '20h15', quand: 'samedi 9 janvier, 20h15', titre: 'Témoignage' },
+  { n: '14', p: 'klein', jour: 'Dimanche', h: '09h00', quand: 'dimanche 10 janvier, 9h00', titre: 'Histoire de la Lieutenance' },
+  { n: '15', p: 'schmit', jour: 'Dimanche', h: '10h30', quand: 'dimanche 10 janvier, 10h30-11h30', titre: "Le défi de l'Évangélisation" },
+  { n: '16', p: 'simpson', jour: 'Dimanche', h: '11h30', quand: 'dimanche 10 janvier, 11h30-12h00', titre: 'Conférences sur la Terre sainte' },
+  { n: '17', p: 'buyse', jour: 'Dimanche', h: '13h00', quand: 'dimanche 10 janvier, 13h00-14h00', titre: 'Histoire de la chrétienté en Terre sainte' },
+  { n: '18', p: 'bache', jour: 'Dimanche', h: '14h00', quand: 'dimanche 10 janvier, 14h00', titre: 'Religiosité du Chevalier et de la Dame' }
+];
+function jetonDepot_(p) { return 'd.' + p + '.' + hash_(secretInsc_() + '|depot|' + p).slice(0, 20); }
+function lireJetonDepot_(t) {
+  var x = String(t || '').split('.');
+  if (x.length !== 3 || x[0] !== 'd' || !DEPOT_PERSONNES[x[1]] || jetonDepot_(x[1]) !== String(t)) throw refus_('Ce lien de dépôt n’est pas valide. Utilisez le lien reçu par e-mail.', 'lien');
+  return x[1];
+}
+var DEPOT_COURT = { decillia: 'de Cillia' };   // nom de famille dans le nom du fichier, quand il ne se déduit pas du dernier mot
+function depotBase_(c) { return c.n + ' - ' + c.jour + ' ' + c.h + ' - ' + (DEPOT_COURT[c.p] || DEPOT_PERSONNES[c.p].split(' ').slice(-1)[0]) + ' - ' + c.titre; }
+function dossierDepot_() {
+  var id = prop_('RET_DEPOT_DOSSIER_ID');
+  if (id) { try { var d0 = DriveApp.getFolderById(id); if (!d0.isTrashed || !d0.isTrashed()) return d0; } catch (e) { /* dossier supprimé : on le recrée */ } }
+  var d = DriveApp.createFolder('Week-end de retraite 2027 - Présentations des intervenants');
+  PropertiesService.getScriptProperties().setProperty('RET_DEPOT_DOSSIER_ID', d.getId());
+  return d;
+}
+/** Fichiers déposés pour un créneau (nom commençant par « NN - »). */
+function depotFichiers_(c) {
+  var it = dossierDepot_().getFiles(), l = [], pre = c.n + ' - ';
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.isTrashed() || f.getName().indexOf(pre) !== 0) continue;
+    l.push({ id: f.getId(), nom: f.getName(), taille: f.getSize ? f.getSize() : 0, le: f.getDateCreated ? f.getDateCreated().getTime() : 0 });
+  }
+  return l.sort(function (a, b) { return a.nom < b.nom ? -1 : 1; });
+}
+function depotVue_(c) { return { n: c.n, quand: c.quand, titre: c.titre, fichier: depotBase_(c), fichiers: depotFichiers_(c) }; }
+function depotLire_(req) {
+  var p = lireJetonDepot_(req.t);
+  return { ok: true, nom: DEPOT_PERSONNES[p], limite: DEPOT_LIMITE, max: DEPOT_MAX,
+    creneaux: DEPOT_CRENEAUX.filter(function (c) { return c.p === p; }).map(depotVue_) };
+}
+function depotDeposer_(req) {
+  var p = lireJetonDepot_(req.t);
+  var c = DEPOT_CRENEAUX.filter(function (x) { return x.p === p && x.n === String(req.n || ''); })[0];
+  if (!c) throw refus_('Intervention introuvable.', 'introuvable');
+  var ext = ((String(req.nom || '').match(/\.([A-Za-z0-9]+)$/) || [])[1] || '').toLowerCase();
+  var type = DEPOT_TYPES[ext];
+  if (!type) throw refus_('Type de fichier non accepté : PowerPoint, Keynote, PDF, Word, image, vidéo MP4/MOV ou MP3.', 'donnees');
+  var b64 = String(req.contenu || '');
+  if (!b64 || b64.length > Math.ceil(DEPOT_MAX / 3) * 4 + 8) throw refus_('Fichier trop lourd : 35 Mo au maximum. Pour un fichier plus lourd, répondez à l’e-mail reçu.', 'donnees');
+  var octets = Utilities.base64Decode(b64);
+  if (!octets.length || octets.length > DEPOT_MAX) throw refus_('Fichier vide ou trop lourd : 35 Mo au maximum.', 'donnees');
+  return verrou_(function () {
+    var base = depotBase_(c), dossier = dossierDepot_(), nom = base + '.' + ext, i = 2;
+    var pris = depotFichiers_(c).map(function (f) { return f.nom; });
+    while (pris.indexOf(nom) > -1) nom = base + ' (' + (i++) + ').' + ext;
+    var f = dossier.createFile(Utilities.newBlob(octets, type, nom));
+    f.setDescription('depot:' + c.n + ' intervenant:' + p + ' original:' + texte_(req.nom, 150));
+    journal_(DEPOT_PERSONNES[p], 'depot.deposer', nom);
+    try {
+      MailApp.sendEmail({ to: CONFIG.ADMINS_INITIAUX[0].emails[0], name: CONFIG.NOM_EXPEDITEUR,
+        subject: 'Dépôt reçu : ' + nom,
+        body: DEPOT_PERSONNES[p] + ' a déposé « ' + nom + ' » (' + Math.round(octets.length / 1024) + ' Ko) pour le week-end de retraite.\n\nDossier : ' + dossier.getUrl() });
+    } catch (e) { /* l'avis est facultatif */ }
+    return { ok: true, nom: nom, creneau: depotVue_(c) };
+  });
+}
+/** Retire un fichier déposé par l'intervenant lui-même (corbeille de Drive, 30 jours). */
+function depotRetirer_(req) {
+  var p = lireJetonDepot_(req.t);
+  var c = DEPOT_CRENEAUX.filter(function (x) { return x.p === p && x.n === String(req.n || ''); })[0];
+  if (!c) throw refus_('Intervention introuvable.', 'introuvable');
+  var f = depotFichiers_(c).filter(function (x) { return x.id === String(req.id || ''); })[0];
+  if (!f) throw refus_('Fichier introuvable.', 'introuvable');
+  return verrou_(function () {
+    DriveApp.getFileById(f.id).setTrashed(true);
+    journal_(DEPOT_PERSONNES[p], 'depot.retirer', f.nom);
+    return { ok: true, creneau: depotVue_(c) };
+  });
+}
+/** Organisateurs du week-end et gestionnaires : liens personnels de chaque intervenant et état des dépôts. */
+function depotListe_(u) {
+  if (!(u.admin || u.gestion || u[PROJETS.ret.droit] === 'organisateur')) throw refus_('Réservé aux organisateurs du week-end.', 'droits');
+  var personnes = Object.keys(DEPOT_PERSONNES).map(function (p) { return { p: p, nom: DEPOT_PERSONNES[p], lien: URL_DEPOT + '?t=' + jetonDepot_(p) }; });
+  return { ok: true, dossier: dossierDepot_().getUrl(), personnes: personnes,
+    creneaux: DEPOT_CRENEAUX.map(function (c) { var v = depotVue_(c); v.intervenant = DEPOT_PERSONNES[c.p]; return v; }) };
 }

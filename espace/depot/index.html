@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Dépôt de votre présentation · OESSH Luxembourg</title>
+<meta name="theme-color" content="#b10103">
+<link rel="icon" type="image/svg+xml" href="../../assets/croix-jerusalem-cardinal-liseree.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../espace.css?v=20261113c">
+<style>
+/* ── Dépôt des présentations (page publique, lien personnel) ── */
+.dp-wrap { max-width: 640px; margin: 0 auto; padding: 36px 20px 60px; }
+.dp-tete { display: flex; align-items: center; gap: 14px; border-top: 4px solid var(--cardinal); padding: 18px 0 16px; border-bottom: 1px solid var(--gold); margin-bottom: 26px; }
+.dp-tete img { width: 40px; height: auto; }
+.dp-tete .o { font-family: var(--serif); font-size: 19px; color: var(--cardinal-dark); line-height: 1.2; }
+.dp-tete .l { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--ink-mute); }
+.dp-intro { background: var(--paper); border-left: 3px solid var(--gold); padding: 16px 18px; margin: 14px 0 24px; line-height: 1.55; }
+.dp-intro h1 { font-size: 28px; line-height: 1.2; margin-bottom: 6px; }
+.dp-c { border: 1px solid var(--line); border-radius: 4px; padding: 16px 18px; margin-bottom: 16px; background: var(--bg); }
+.dp-c h2 { font-family: var(--serif); font-size: 22px; line-height: 1.25; margin: 0 0 2px; }
+.dp-c .q { color: var(--ink-soft); font-size: 14px; margin-bottom: 12px; }
+.dp-f { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.dp-f .n { word-break: break-word; }
+.dp-f .n::before { content: "✓ "; color: #2e7d32; font-weight: 600; }
+.dp-f button { flex: none; background: none; border: 1px solid var(--line); border-radius: 3px; padding: 4px 10px; font: 13px var(--sans); color: var(--ink-mute); cursor: pointer; }
+.dp-vide { font-size: 14px; color: var(--ink-mute); padding: 6px 0 2px; }
+.dp-envoi { display: block; width: 100%; box-sizing: border-box; margin-top: 12px; padding: 13px; background: var(--cardinal); color: #fff; border: 0; border-radius: 3px; font: 500 15px var(--sans); cursor: pointer; text-align: center; }
+.dp-envoi.occupe { opacity: .6; cursor: default; }
+.dp-envoi input { display: none; }
+.dp-msg { margin-top: 10px; padding: 10px 12px; border-radius: 3px; line-height: 1.5; font-size: 14px; display: none; }
+.dp-msg.ok { display: block; background: #eef6ee; border-left: 3px solid #2e7d32; }
+.dp-msg.ko { display: block; background: var(--cardinal-soft); border-left: 3px solid var(--cardinal); }
+.dp-msg.en { display: block; background: var(--paper); border-left: 3px solid var(--gold); }
+.dp-note { font-size: 13px; color: var(--ink-mute); margin-top: 22px; line-height: 1.5; }
+@media (max-width: 480px) { .dp-intro h1 { font-size: 24px; } .dp-c h2 { font-size: 20px; } }
+</style>
+</head>
+<body>
+<main class="dp-wrap">
+  <div class="dp-tete">
+    <img src="../../assets/email/entete-lieutenance.png" alt="">
+    <div><div class="o">Ordre Équestre du Saint-Sépulcre de Jérusalem</div><div class="l">Lieutenance pour le Luxembourg</div></div>
+  </div>
+  <div id="contenu"><p class="eyebrow">Chargement…</p></div>
+</main>
+<script src="../config.js"></script>
+<script src="page-depot.js?v=20261203a"></script>
+</body>
+</html>

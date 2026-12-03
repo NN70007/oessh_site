@@ -24,6 +24,7 @@ on:
       - 'espace/dev/test-serveur.js'
       - 'espace/dev/test-inscription.js'
       - 'espace/dev/test-mail.js'
+      - 'espace/dev/test-depot.js'
       - '.github/workflows/serveur-apps-script.yml'
   workflow_dispatch:
     inputs:
@@ -59,6 +60,8 @@ jobs:
         run: node espace/dev/test-inscription.js
       - name: Tests courrier e-mail
         run: node espace/dev/test-mail.js
+      - name: Tests dépôt des présentations
+        run: node espace/dev/test-depot.js
       - name: Version du serveur identique à celle attendue par la page Courrier e-mail
         run: |
           v1=$(grep -oP "VERSION: '\K[^']+" espace/serveur/Code.gs)
